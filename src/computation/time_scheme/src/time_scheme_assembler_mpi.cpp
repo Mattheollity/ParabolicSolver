@@ -119,6 +119,7 @@ time_scheme_assembler::collect_schur_complements() const
     {
         vector<vector<triplet>> schur(subdomains_solvers.size());
 
+        #pragma omp parallel for shared(subdomains_solvers, schur)
         for(int i=0; i<subdomains_solvers.size(); i++)
         subdomains_solvers[i].build_schur_complement(schur[i]);
 
@@ -185,6 +186,7 @@ vector<vect> time_scheme_assembler::collect_schur_rhs() const
     {
         vector<vect> rhs(subdomains_solvers.size());
 
+        #pragma omp parallel for shared(subdomains_solvers, current_values, next_values, rhs)
         for(int i=0; i<subdomains_solvers.size(); i++)
         rhs[i] = subdomains_solvers[i].build_schur_rhs(
             current_values[i],

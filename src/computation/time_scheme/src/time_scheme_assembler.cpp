@@ -116,6 +116,7 @@ double time_scheme_assembler::compute_global_time_step() const
 {
     double node_T = std::numeric_limits<double>::infinity();
 
+    #pragma omp parallel for shared(subdomains_solvers)
     for(int i=0; i<subdomains_solvers.size(); i++)
     consider_another_local_time_step(node_T, i);
 
@@ -142,11 +143,13 @@ void time_scheme_assembler::consider_another_local_time_step(double & another, i
     if(!std::isfinite(subdomain_T) || subdomain_T<=0.0)
     throw simple_error("Unnormal subdomain T");
 
+    #pragma omp critical
     another = std::min(another, subdomain_T);
 }
 
 void time_scheme_assembler::rebuild_time_step_systems()
 {
+    #pragma omp parallel for shared(subdomains_solvers)
     for(time_step_subdomain & solver : subdomains_solvers)
     solver.setup_time_step_solver(T);
 
@@ -195,6 +198,7 @@ void time_scheme_assembler::compute_time_step()
 
     distribute_local_boundary_values();
 
+    #pragma omp parallel for shared(subdomains_solvers, current_values, next_values)
     for(int i=0; i<subdomains_solvers.size(); i++)
     subdomains_solvers[i].solve(
         current_values[i],

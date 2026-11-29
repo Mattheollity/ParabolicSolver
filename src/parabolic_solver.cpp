@@ -11,11 +11,9 @@
 
 namespace fs = std::filesystem;
 
-
-
 parabolic_solver::parabolic_solver(string case_dir_) :
-case_dir(fs::absolute(case_dir_).lexically_normal().string()),
-cfg(load_case(case_dir))
+    case_dir(fs::absolute(case_dir_).lexically_normal().string()),
+    cfg(load_case(case_dir))
 {
     int initialized = 0;
 
@@ -49,6 +47,42 @@ cfg(load_case(case_dir))
 }
 
 
+void parabolic_solver::setup_solver()
+{
+    if(gp)
+    throw simple_error("Solver is already initialized");
+
+    int import_plan[3] = {0, 0, -1};
+
+    if(rank==0) construct_import_plan(import_plan);
+
+    if(process_count>1)
+    MPI_Bcast(import_plan,3,MPI_INT,0,MPI_COMM_WORLD);
+
+    setup_grid_problem(import_plan[0]);
+    setup_space_scheme(import_plan[1]);
+    setup_time_scheme();
+    restore_solution(import_plan[2]);
+}
+
+void parabolic_solver::construct_import_plan(int * import_plan)
+{
+    import_plan[0] = cfg.gc.try_to_import && check_geometry();
+    import_plan[1] = import_plan[0] && cfg.ssc.try_to_import && check_space_matrixes();
+    import_plan[2] = find_last_time_step();
+
+    if(import_plan[2]>=0)
+    {
+        if(!cfg.tsc.try_to_import)
+        throw simple_error("Previous calculation exists");
+
+        if(!import_plan[0] || !import_plan[1])
+        throw simple_error("Cannot restore solution without saved approximation");
+    }
+
+    if(cfg.gc.pass_creationg && !import_plan[0])
+    throw simple_error("Geometry creation is disabled");
+}
 
 bool parabolic_solver::check_geometry() const
 {
@@ -79,8 +113,6 @@ bool parabolic_solver::check_geometry() const
 
     return true;
 }
-
-
 
 bool parabolic_solver::check_space_matrixes() const
 {
@@ -153,122 +185,37 @@ int parabolic_solver::find_last_time_step() const
     return last_time_step;
 }
 
-
-
-void parabolic_solver::setup_solver()
-{
-    if(gp)
-    throw simple_error("Solver is already initialized");
-
-    int import_plan[3] = {0, 0, -1};
-
-    if(rank==0)
-    {
-        import_plan[0] =
-            cfg.gc.try_to_import &&
-            check_geometry();
-
-        import_plan[1] =
-            import_plan[0] &&
-            cfg.ssc.try_to_import &&
-            check_space_matrixes();
-
-        import_plan[2] = find_last_time_step();
-
-
-
-        if(import_plan[2]>=0)
-        {
-            if(!cfg.tsc.try_to_import)
-            throw simple_error("Previous calculation exists");
-
-            if(!import_plan[0] || !import_plan[1])
-            throw simple_error(
-                "Cannot restore solution without saved approximation"
-            );
-        }
-
-        if(cfg.gc.pass_creationg && !import_plan[0])
-        throw simple_error("Geometry creation is disabled");
-    }
-
-
-
-    if(process_count>1)
-    MPI_Bcast(
-        import_plan,
-        3,
-        MPI_INT,
-        0,
-        MPI_COMM_WORLD
-    );
-
-
-
-    setup_grid_problem(import_plan[0]);
-
-    setup_space_scheme(import_plan[1]);
-
-    setup_time_scheme();
-
-    restore_solution(import_plan[2]);
-}
-
-
-
-void parabolic_solver::setup_grid_problem(
-    bool import_geometry
-)
+void parabolic_solver::setup_grid_problem(bool import_geometry)
 {
     grid_config gc = cfg.gc;
-
     gc.try_to_import = import_geometry || rank!=0;
+    unique_ptr<geometry> g = std::make_unique<cartesian_uniform>(gc);
 
-    unique_ptr<geometry> g =
-        std::make_unique<cartesian_uniform>(gc);
+    if(rank==0) {
 
+    geometry_io gio;
+    string path = case_dir+"/geometry";
 
+    if(import_geometry)
+    gio.import_geometry(*g, path);
+    else
+    gio.export_geometry(*g, path);
 
-    if(rank==0)
-    {
-        geometry_io gio;
-
-        string path = case_dir+"/geometry";
-
-        if(import_geometry)
-        gio.import_geometry(*g, path);
-
-        else
-        gio.export_geometry(*g, path);
     }
 
-
-
-    gp = std::make_unique<grid_problem>(
-        std::move(g),
-        std::move(cfg.ibc)
-    );
+    gp = std::make_unique<grid_problem>(std::move(g),std::move(cfg.ibc));
 }
 
 
 
-void parabolic_solver::setup_space_scheme(
-    bool import_matrixes
-)
+void parabolic_solver::setup_space_scheme(bool import_matrixes)
 {
     cfg.ssc.try_to_import = import_matrixes || rank!=0;
-
-    sma = std::make_unique<space_matrix_assembler>(
-        *gp,
-        cfg.ssc
-    );
+    sma = std::make_unique<space_matrix_assembler>(*gp,cfg.ssc);
 
     if(rank!=0) return;
 
-
-
     space_matrix_assembler_io smaio;
-
     string path = case_dir+"/space_matrix";
 
     if(import_matrixes)
@@ -282,33 +229,19 @@ void parabolic_solver::setup_space_scheme(
 
 void parabolic_solver::setup_time_scheme()
 {
-    tsa = std::make_unique<time_scheme_assembler>(
-        *gp,
-        cfg.tsc
-    );
-
+    tsa = std::make_unique<time_scheme_assembler>(*gp,cfg.tsc);
     tsa->setup_solver(*sma);
-
-    tsio = std::make_unique<time_scheme_io>(
-        cfg.wc
-    );
+    tsio = std::make_unique<time_scheme_io>(cfg.wc);
 }
 
-
-
-void parabolic_solver::restore_solution(
-    int last_time_step
-)
+void parabolic_solver::restore_solution(int last_time_step)
 {
     if(last_time_step<0) return;
 
-    string path = cfg.wc.WRITE_DIR+"/"+
-        to_string(last_time_step);
+    string path = cfg.wc.WRITE_DIR+"/"+to_string(last_time_step);
 
     tsio->import_solution(*tsa, path);
 }
-
-
 
 void parabolic_solver::import_solution(string path)
 {
@@ -320,13 +253,8 @@ void parabolic_solver::import_solution(string path)
     if(solution_path.is_relative())
     solution_path = fs::path(case_dir)/solution_path;
 
-    tsio->import_solution(
-        *tsa,
-        solution_path.string()
-    );
+    tsio->import_solution(*tsa,solution_path.string());
 }
-
-
 
 void parabolic_solver::export_solution(string path) const
 {

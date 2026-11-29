@@ -29,18 +29,20 @@ class parabolic_solver
 
 
 
+    public:
+    parabolic_solver(string case_dir_);
+
+    public:
+    void setup_solver();
+    private:
+    void construct_import_plan(int *);
+
     bool check_geometry() const;
-
     bool check_space_matrixes() const;
-
     int find_last_time_step() const;
 
-
-
     void setup_grid_problem(bool import_geometry);
-
     void setup_space_scheme(bool import_matrixes);
-
     void setup_time_scheme();
 
     void restore_solution(int last_time_step);
@@ -48,10 +50,6 @@ class parabolic_solver
 
 
     public:
-
-    parabolic_solver(string case_dir_);
-
-    void setup_solver();
 
 
 
