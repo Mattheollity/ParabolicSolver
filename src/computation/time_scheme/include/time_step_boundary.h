@@ -28,7 +28,7 @@ class time_step_boundary
 
 
 
-    void build_boundary_system(
+    void rebuild_boundary_system(
         const vector<vector<triplet>> & schur,
         double T
     );

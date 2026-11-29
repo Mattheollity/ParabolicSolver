@@ -28,11 +28,19 @@ current_time(tsc.start_time)
 
 
 
-void time_scheme_assembler::setup_solver(
-    const space_matrix_assembler & sma
-)
+void time_scheme_assembler::setup_solver(const space_matrix_assembler & sma)
 {
-    int amount = 0;
+    int amount = setup_amount(sma);
+    
+    setup_boundary_solver(sma);
+    distribute_subdomain_systems(sma, amount);
+
+    restart_solver();
+}
+
+int time_scheme_assembler::setup_amount(const space_matrix_assembler & sma)
+{
+    int amount;
 
     if(rank==0)
     amount = sma.get_subdomain_systems().size();
@@ -46,12 +54,12 @@ void time_scheme_assembler::setup_solver(
     if(process_count>1 && process_count<amount+1)
     throw std::runtime_error("Not enough MPI processes");
 
+    return amount;
+}
 
-
-    subdomains_solvers.clear();
+void time_scheme_assembler::setup_boundary_solver(const space_matrix_assembler & sma)
+{
     boundary_solver.reset();
-
-    T = 0.0;
 
     if(rank==0)
     {
@@ -69,73 +77,53 @@ void time_scheme_assembler::setup_solver(
             boundary_sizes
         );
     }
-
-    distribute_subdomain_systems(sma, amount);
-
-    restart_solver();
 }
-
-
 
 void time_scheme_assembler::restart_solver()
 {
     current_time = tsc.start_time;
     current_time_step = 0;
 
-    if(rank==0)
-    {
-        current_values = gp.get_initial_values();
-
-        if(current_time!=0.0)
-        {
-            vector<subdomain_values> boundary_values =
-                gp.get_boundary_values(current_time);
-
-            for(int i=0; i<current_values.size(); i++)
-            current_values[i].global_boundary =
-                std::move(boundary_values[i].global_boundary);
-        }
-    }
-
-    distribute_initial_values();
-
-    next_values.clear();
+    setup_initial_values();
     next_values.resize(current_values.size());
-
-    if(current_time>=tsc.end_time) return;
-
-    double new_T = compute_global_time_step();
-
-    new_T = std::min(new_T, tsc.end_time-current_time);
-
-    if(new_T!=T)
-    rebuild_time_step_systems(new_T);
+    setup_T();
 }
 
+void time_scheme_assembler::setup_initial_values()
+{
+    if(rank==0) current_values = gp.get_initial_values();
+    if(rank==0) setup_boundary_values();
+    distribute_initial_values();
+}
 
+void time_scheme_assembler::setup_boundary_values()
+{
+    vector<subdomain_values> boundary_values = gp.get_boundary_values(current_time);
+
+    for(int i=0; i<current_values.size(); i++)
+    current_values[i].global_boundary = std::move(boundary_values[i].global_boundary);
+}
+
+void time_scheme_assembler::setup_T()
+{
+    if(current_time>=tsc.end_time) return;
+
+    T = compute_global_time_step();
+    rebuild_time_step_systems();
+}
 
 double time_scheme_assembler::compute_global_time_step() const
 {
-    double local_T = std::numeric_limits<double>::infinity();
+    double node_T = std::numeric_limits<double>::infinity();
 
     for(int i=0; i<subdomains_solvers.size(); i++)
-    {
-        double subdomain_T =
-            subdomains_solvers[i].compute_local_time_step(
-                current_values[i]
-            );
+    consider_another_local_time_step(node_T, i);
 
-        if(!std::isfinite(subdomain_T) || subdomain_T<=0.0)
-        subdomain_T = 0.0;
-
-        local_T = std::min(local_T, subdomain_T);
-    }
-
-    double global_T = local_T;
+    double global_T = node_T;
 
     if(process_count>1)
     MPI_Allreduce(
-        &local_T,
+        &node_T,
         &global_T,
         1,
         MPI_DOUBLE,
@@ -143,74 +131,69 @@ double time_scheme_assembler::compute_global_time_step() const
         MPI_COMM_WORLD
     );
 
-    if(!std::isfinite(global_T) || global_T<=0.0)
-    throw std::runtime_error("Invalid time step");
-
     return global_T;
 }
 
+void time_scheme_assembler::consider_another_local_time_step(double & another, int subdomain_index) const
+{
+    int & i = subdomain_index;
+    double subdomain_T = subdomains_solvers[i].compute_local_time_step(current_values[i]);
 
+    if(!std::isfinite(subdomain_T) || subdomain_T<=0.0)
+    throw simple_error("Unnormal subdomain T");
 
-void time_scheme_assembler::rebuild_time_step_systems(
-    double new_T
-)
+    another = std::min(another, subdomain_T);
+}
+
+void time_scheme_assembler::rebuild_time_step_systems()
 {
     for(time_step_subdomain & solver : subdomains_solvers)
-    solver.setup_time_step_solver(new_T);
+    solver.setup_time_step_solver(T);
 
-    vector<vector<triplet>> schur =
-        collect_schur_complements();
+    vector<vector<triplet>> schur = collect_schur_complements();
 
     if(rank==0)
-    boundary_solver->build_boundary_system(schur, new_T);
-
-    T = new_T;
+    boundary_solver->rebuild_boundary_system(schur, T);
 }
 
 
 
 void time_scheme_assembler::time_step()
 {
-    double remaining_time = tsc.end_time-current_time;
+    T_rebuild();
+    compute_time_step();
+}
 
+void time_scheme_assembler::T_rebuild()
+{
+    double remaining_time = tsc.end_time-current_time;
     if(remaining_time<=0.0) return;
 
-    double new_T = T;
+    double old_T = T;
 
     if(!tsc.scheme->static_time_step)
-    new_T = compute_global_time_step();
+    T = compute_global_time_step();
 
-    new_T = std::min(new_T, remaining_time);
+    T = std::min(T, remaining_time);
 
-    if(new_T!=T)
-    rebuild_time_step_systems(new_T);
+    if(T!=old_T)
+    rebuild_time_step_systems();
+}
 
-
-
+void time_scheme_assembler::compute_time_step()
+{
     double next_time = current_time+T;
-
-    if(T==remaining_time)
-    next_time = tsc.end_time;
 
     if(rank==0)
     next_values = gp.get_boundary_values(next_time);
 
     distribute_global_boundary_values();
 
-
-
     vector<vect> rhs = collect_schur_rhs();
-
     if(rank==0)
-    boundary_solver->solve(
-        current_values,
-        next_values,
-        rhs
-    );
+    boundary_solver->solve(current_values,next_values,rhs);
 
     distribute_local_boundary_values();
-
-
 
     for(int i=0; i<subdomains_solvers.size(); i++)
     subdomains_solvers[i].solve(
@@ -219,8 +202,6 @@ void time_scheme_assembler::time_step()
     );
 
     collect_inner_values();
-
-
 
     current_values.swap(next_values);
 

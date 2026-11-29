@@ -32,53 +32,64 @@ class time_scheme_assembler
 
 
 
-    void distribute_subdomain_systems(
-    const space_matrix_assembler & sma,
-    int amount
-);
+    public:
+    time_scheme_assembler(const grid_problem & gp_, const time_scheme_config & tsc_);
+
+
+
+    public:
+    void setup_solver(const space_matrix_assembler & sma);
+    private:
+    int setup_amount(const space_matrix_assembler & sma);
+    void setup_boundary_solver(const space_matrix_assembler & sma);
+    void setup_subdomain_systems(const space_matrix_assembler & sma, int amount);
+
+    public:
+    void restart_solver();
+    private:
+    void setup_initial_values();
+    void setup_boundary_values();
+    
+    void distribute_subdomain_systems(const space_matrix_assembler & sma, int amount);
+    void distribute_subdomain_systems_main_part(const space_matrix_assembler & sma, int amount);
+    void distribute_subdomain_systems_sub_part(const space_matrix_assembler & sma, int amount);
+    void single_node_subdomain_systems(const space_matrix_assembler & sma, int amount);
 
     void distribute_initial_values();
+    void distribute_initial_values_main_part();
+    void distribute_initial_values_sub_part();
 
-    void rebuild_time_step_systems(double new_T);
+    void distribute_global_boundary_values();
+    void distribute_local_boundary_values();
+
+    void setup_T();
+    double compute_global_time_step() const;
+    void consider_another_local_time_step(double & another, int subdomain_index) const;
+
+
+
+    public:
+    void time_step();
+    private:
+    void T_rebuild();
+    void rebuild_time_step_systems();
 
     vector<vector<triplet>> collect_schur_complements() const;
 
-
-
-    double compute_global_time_step() const;
-
-    void distribute_global_boundary_values();
+    void single_node_collect_schur_complements(vector<vector<triplet>> &) const;
+    void collect_schur_complements_main_part(vector<vector<triplet>> &) const;
+    void collect_schur_complements_sub_part(vector<vector<triplet>> &) const;
 
     vector<vect> collect_schur_rhs() const;
 
-    void distribute_local_boundary_values();
-
+    void compute_time_step();
     void collect_inner_values();
 
 
 
     public:
-
-    time_scheme_assembler(
-        const grid_problem & gp_,
-        const time_scheme_config & tsc_
-    );
-
-    void setup_solver(const space_matrix_assembler & sma);
-
-    void restart_solver();
-
-    void time_step();
-
-    double get_current_time() const
-{
-    return current_time;
-}
-
-int get_current_time_step() const
-{
-    return current_time_step;
-}
+    double get_current_time() const {return current_time;}
+    int get_current_time_step() const {return current_time_step;}
 };
 
 #endif

@@ -26,55 +26,53 @@ namespace
 
 
 
-void time_scheme_assembler::distribute_subdomain_systems(
-    const space_matrix_assembler & sma,
-    int amount
-)
+void time_scheme_assembler::distribute_subdomain_systems(const space_matrix_assembler & sma,int amount)
 {
-    if(process_count==1)
+    subdomains_solvers.clear();
+
+    if(process_count==1) single_node_subdomain_systems(sma, amount);
+    else if(rank==0) distribute_subdomain_systems_main_part(sma, amount);
+    else if(rank<=amount) distribute_subdomain_systems_sub_part(sma, amount);
+}
+
+void time_scheme_assembler::single_node_subdomain_systems(const space_matrix_assembler & sma,int amount)
+{
+    const auto & systems = sma.get_subdomain_systems();
+    subdomains_solvers.reserve(systems.size());
+
+    for(const subdomain_system & ss : systems)
+    subdomains_solvers.emplace_back(*tsc.scheme, ss);
+}
+
+void time_scheme_assembler::distribute_subdomain_systems_main_part(const space_matrix_assembler & sma,int amount)
+{
+    const auto & systems = sma.get_subdomain_systems();
+
+    for(int i=0; i<amount; i++)
     {
-        const auto & systems = sma.get_subdomain_systems();
+        int dest = i+1;
 
-        subdomains_solvers.reserve(systems.size());
+        const subdomain_system & ss = systems[i];
 
-        for(const subdomain_system & ss : systems)
-        subdomains_solvers.emplace_back(*tsc.scheme, ss);
-
-        return;
+        sendMatrix(ss.ii, dest, MATRIX_II, MPI_COMM_WORLD);
+        sendMatrix(ss.ib, dest, MATRIX_IB, MPI_COMM_WORLD);
+        sendMatrix(ss.bi, dest, MATRIX_BI, MPI_COMM_WORLD);
+        sendMatrix(ss.bb, dest, MATRIX_BB, MPI_COMM_WORLD);
+        sendMatrix(ss.gb_subd, dest, MATRIX_GB, MPI_COMM_WORLD);
     }
+}
 
-    if(rank==0)
-    {
-        const auto & systems = sma.get_subdomain_systems();
+void time_scheme_assembler::distribute_subdomain_systems_sub_part(const space_matrix_assembler & sma,int amount)
+{
+    subdomain_system ss;
 
-        for(int i=0; i<amount; i++)
-        {
-            int dest = i+1;
+    recvMatrix(ss.ii, 0, MATRIX_II, MPI_COMM_WORLD);
+    recvMatrix(ss.ib, 0, MATRIX_IB, MPI_COMM_WORLD);
+    recvMatrix(ss.bi, 0, MATRIX_BI, MPI_COMM_WORLD);
+    recvMatrix(ss.bb, 0, MATRIX_BB, MPI_COMM_WORLD);
+    recvMatrix(ss.gb_subd, 0, MATRIX_GB, MPI_COMM_WORLD);
 
-            const subdomain_system & ss = systems[i];
-
-            sendMatrix(ss.ii, dest, MATRIX_II, MPI_COMM_WORLD);
-            sendMatrix(ss.ib, dest, MATRIX_IB, MPI_COMM_WORLD);
-            sendMatrix(ss.bi, dest, MATRIX_BI, MPI_COMM_WORLD);
-            sendMatrix(ss.bb, dest, MATRIX_BB, MPI_COMM_WORLD);
-            sendMatrix(ss.gb_subd, dest, MATRIX_GB, MPI_COMM_WORLD);
-        }
-    }
-    else if(rank<=amount)
-    {
-        subdomain_system ss;
-
-        recvMatrix(ss.ii, 0, MATRIX_II, MPI_COMM_WORLD);
-        recvMatrix(ss.ib, 0, MATRIX_IB, MPI_COMM_WORLD);
-        recvMatrix(ss.bi, 0, MATRIX_BI, MPI_COMM_WORLD);
-        recvMatrix(ss.bb, 0, MATRIX_BB, MPI_COMM_WORLD);
-        recvMatrix(ss.gb_subd, 0, MATRIX_GB, MPI_COMM_WORLD);
-
-        subdomains_solvers.emplace_back(
-            *tsc.scheme,
-            std::move(ss)
-        );
-    }
+    subdomains_solvers.emplace_back(*tsc.scheme,std::move(ss));
 }
 
 
@@ -82,56 +80,36 @@ void time_scheme_assembler::distribute_subdomain_systems(
 void time_scheme_assembler::distribute_initial_values()
 {
     if(process_count==1) return;
+    else if(rank==0) distribute_initial_values_main_part();
+    else distribute_initial_values_sub_part();
+}
 
-    if(rank==0)
+void time_scheme_assembler::distribute_initial_values_main_part()
+{
+    for(int i=0; i<current_values.size(); i++)
     {
-        for(int i=0; i<current_values.size(); i++)
-        {
-            int dest = i+1;
+        int dest = i+1;
 
-            const subdomain_values & v = current_values[i];
+        const subdomain_values & v = current_values[i];
 
-            sendVector(
-                v.inner, dest,
-                INITIAL_INNER, MPI_COMM_WORLD
-            );
-
-            sendVector(
-                v.local_boundary, dest,
-                INITIAL_LOCAL_BOUNDARY, MPI_COMM_WORLD
-            );
-
-            sendVector(
-                v.global_boundary, dest,
-                INITIAL_GLOBAL_BOUNDARY, MPI_COMM_WORLD
-            );
-        }
-    }
-    else
-    {
-        current_values.resize(subdomains_solvers.size());
-
-        if(subdomains_solvers.empty()) return;
-
-        subdomain_values & v = current_values[0];
-
-        recvVector(
-            v.inner, 0,
-            INITIAL_INNER, MPI_COMM_WORLD
-        );
-
-        recvVector(
-            v.local_boundary, 0,
-            INITIAL_LOCAL_BOUNDARY, MPI_COMM_WORLD
-        );
-
-        recvVector(
-            v.global_boundary, 0,
-            INITIAL_GLOBAL_BOUNDARY, MPI_COMM_WORLD
-        );
+        sendVector(v.inner, dest,INITIAL_INNER, MPI_COMM_WORLD);
+        sendVector(v.local_boundary, dest,INITIAL_LOCAL_BOUNDARY, MPI_COMM_WORLD);
+        sendVector(v.global_boundary, dest,INITIAL_GLOBAL_BOUNDARY, MPI_COMM_WORLD);
     }
 }
 
+void time_scheme_assembler::distribute_initial_values_sub_part()
+{
+    if(subdomains_solvers.empty()) return;
+    if(subdomains_solvers.size()!=1) simple_error("undefined behv at distribute initial values part");
+    current_values.resize(subdomains_solvers.size());
+
+    subdomain_values & v = current_values[0];
+
+    recvVector(v.inner, 0,INITIAL_INNER, MPI_COMM_WORLD);
+    recvVector(v.local_boundary, 0,INITIAL_LOCAL_BOUNDARY, MPI_COMM_WORLD);
+    recvVector(v.global_boundary, 0,INITIAL_GLOBAL_BOUNDARY, MPI_COMM_WORLD);
+}
 
 
 vector<vector<triplet>>
