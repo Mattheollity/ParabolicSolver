@@ -6,6 +6,18 @@
 #include <stdexcept>
 #include <cmath>
 
+class my_mpi_error : public simple_error
+{
+    public:
+
+    my_mpi_error(string message) :
+    simple_error(message) {
+        int flag;
+        MPI_Initialized(&flag);
+        if(flag) MPI_Abort(MPI_COMM_WORLD, 1);
+    };
+};
+
 
 time_scheme_assembler::time_scheme_assembler(
     const grid_problem & gp_,
@@ -141,7 +153,7 @@ void time_scheme_assembler::consider_another_local_time_step(double & another, i
     double subdomain_T = subdomains_solvers[i].compute_local_time_step(current_values[i]);
 
     if(!std::isfinite(subdomain_T) || subdomain_T<=0.0)
-    throw simple_error("Unnormal subdomain T");
+    throw my_mpi_error("Unnormal subdomain T");
 
     #pragma omp critical
     another = std::min(another, subdomain_T);

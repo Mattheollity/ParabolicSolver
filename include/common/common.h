@@ -42,6 +42,10 @@ class simple_error : public std::runtime_error
     public:
 
     simple_error(string message) :
-    std::runtime_error(message) {};
+    std::runtime_error(message) {
+        // int flag;
+        // MPI_Initialized(&flag);
+        // if(flag)
+    };
 };
 #endif
