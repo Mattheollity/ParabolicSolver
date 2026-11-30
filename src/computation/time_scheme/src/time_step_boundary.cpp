@@ -22,7 +22,7 @@ scheme(scheme_)
 
 
 
-void time_step_boundary::build_boundary_system(
+void time_step_boundary::rebuild_boundary_system(
     const vector<vector<triplet>> & schur,
     double T
 )

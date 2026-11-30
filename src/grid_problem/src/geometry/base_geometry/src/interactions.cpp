@@ -129,7 +129,7 @@ void geometry::fill_bvio(vector<vertex_interaction> & bvio)
 
             vi.interacting_coords.push_back(nv.real_coord);
 
-            if(nv.subdomain<=v.subdomain) continue;
+            if(nv.subdomain==-1 || nv.subdomain==v.subdomain) continue;
 
             int local_index = find_local_index(
                 ni,

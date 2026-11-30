@@ -73,6 +73,11 @@ class time_scheme_assembler
     private:
     void T_rebuild();
     void rebuild_time_step_systems();
+    inline void rebuild_time_step_systems(double newT)
+    {
+        this->T=newT;
+        rebuild_time_step_systems();
+    }
 
     vector<vector<triplet>> collect_schur_complements() const;
 
