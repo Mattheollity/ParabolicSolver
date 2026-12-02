@@ -329,6 +329,7 @@ void parabolic_solver::solve()
 
     while(tsa->get_current_time()<cfg.tsc.end_time)
     {
+        double t1 = omp_get_wtime();
         time_step();
 
         if(rank!=0) continue;
@@ -344,6 +345,7 @@ void parabolic_solver::solve()
 
             cout<<"Time step: "<<step
                 <<", time: "<<time<<endl;
+            cout<<"Computation time: "<<omp_get_wtime()-t1<<endl;
         }
     }
 }

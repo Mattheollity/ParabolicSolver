@@ -47,8 +47,32 @@ void cartesian_uniform::setup_geometry()
 
     if(gc.try_to_import) return;
 
+    double t1=omp_get_wtime();
+    double t2=omp_get_wtime();
+
+    cout<<"Start cartesian uniform grid creation"<<endl;
+
     fill_domain();
+
+    t2=omp_get_wtime();
+    cout<<"End fill domain with time: "<<t2-t1;
+    t1=t2;
+
     setup_subdomains();
+
+    t2=omp_get_wtime();
+    cout<<"End setup_subdomains with time: "<<t2-t1;
+    t1=t2;
+
     build_permutation_vector();
+
+    t2=omp_get_wtime();
+    cout<<"End build permutation with time: "<<t2-t1;
+    t1=t2;
+
     build_interactions();
+
+    t2=omp_get_wtime();
+    cout<<"End build interactions with time: "<<t2-t1;
+    t1=t2;
 }
