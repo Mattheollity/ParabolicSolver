@@ -1,4 +1,5 @@
 #include "field_reader.h"
+#include "cartesian_uniform_io.h"
 
 #include <algorithm>
 #include <charconv>
@@ -50,15 +51,6 @@ namespace
         return x;
     }
 
-    vector<int> read_indexes(std::istream & file, const string & name)
-    {
-        expect(file, name);
-        expect(file, "amount");
-        vector<int> indexes(count(file));
-        for(int & i : indexes) i = read<int>(file);
-        return indexes;
-    }
-
     void end_file(std::istream & file)
     {
         file>>std::ws;
@@ -93,110 +85,38 @@ field_reader::field_reader(const fs::path & case_dir)
     expect(bc, "C");
     boundary_value = real(bc);
 
-    const fs::path path = case_dir/"geometry";
-    auto file = open_file(path/"vertexes");
-    expect(file, "vertexes");
-    expect(file, "amount");
-    int n = count(file);
-    if(n==0) throw std::runtime_error("Empty geometry");
+    grid_config gc = load_grid(case_dir.string());
+    dim = gc.dim;
+    if(dim<1 || dim>3) throw std::runtime_error("VTI supports 1–3 dimensions");
+    cartesian_uniform_io gio;
+    grid_geometry = gio.create_geometry(gc);
 
-    owner.resize(n);
-    vtk_index.resize(n);
-    vector<std::array<double, 3>> coords(n);
-    std::array<vector<double>, 3> axes;
-    int dim = 0;
-
-    for(int i=0; i<n; i++)
+    grid.dimensions = {1, 1, 1};
+    grid.origin = {0., 0., 0.};
+    grid.spacing = {1., 1., 1.};
+    amount = 1;
+    for(int d=0; d<dim; d++)
     {
-        if(read<int>(file)!=i) throw std::runtime_error("Invalid vertex index");
-        owner[i] = read<int>(file);
-        int d = count(file);
-        if(i==0) dim = d;
-        if(d!=dim || dim<1 || dim>3 || owner[i]<-1)
-        throw std::runtime_error("Invalid vertex dimension or owner");
-
-        for(int j=0; j<3; j++)
-        {
-            coords[i][j] = j<dim ? real(file) : 0.0;
-            axes[j].push_back(coords[i][j]);
-        }
-
-        int neighbors = count(file);
-        for(int j=0; j<neighbors; j++)
-        {
-            int index = read<int>(file);
-            if(index<0 || index>=n) throw std::runtime_error("Invalid neighbor");
-        }
+        grid.dimensions[d] = gc.N[d];
+        grid.origin[d] = gc.bbox.first[d];
+        grid.spacing[d] = (gc.bbox.second[d]-gc.bbox.first[d])/(gc.N[d]-1);
+        amount *= grid.dimensions[d];
     }
-    end_file(file);
+}
 
-    std::size_t total = 1;
-    for(int d=0; d<3; d++)
+
+std::size_t field_reader::vtk_index(const point & p) const
+{
+    std::size_t result = 0, stride = 1;
+    for(int d=0; d<dim; d++)
     {
-        auto & a = axes[d];
-        std::sort(a.begin(), a.end());
-        a.erase(std::unique(a.begin(), a.end()), a.end());
-        grid.dimensions[d] = a.size();
-        grid.origin[d] = a.front();
-        grid.spacing[d] = a.size()>1 ? (a.back()-a.front())/(a.size()-1) : 1.0;
-        for(std::size_t i=0; i<a.size(); i++)
-        if(!close(a[i], grid.origin[d]+i*grid.spacing[d]))
-        throw std::runtime_error("VTI requires a uniform Cartesian grid");
-        if(total>static_cast<std::size_t>(n)/a.size())
-        throw std::runtime_error("Invalid Cartesian grid");
-        total *= a.size();
+        long long i = std::llround((p[d]-grid.origin[d])/grid.spacing[d]);
+        if(i<0 || static_cast<std::size_t>(i)>=grid.dimensions[d])
+        throw std::runtime_error("Invalid grid coordinate");
+        result += i*stride;
+        stride *= grid.dimensions[d];
     }
-    if(total!=static_cast<std::size_t>(n))
-    throw std::runtime_error("Incomplete Cartesian grid");
-
-    vector<bool> occupied(n, false);
-    for(int i=0; i<n; i++)
-    {
-        std::array<std::size_t, 3> p;
-        for(int d=0; d<3; d++)
-        p[d] = std::lower_bound(axes[d].begin(), axes[d].end(), coords[i][d])-axes[d].begin();
-        std::size_t index = p[0]+grid.dimensions[0]*(p[1]+grid.dimensions[1]*p[2]);
-        bool physical_boundary = false;
-        for(int d=0; d<dim; d++)
-        if(p[d]==0 || p[d]+1==grid.dimensions[d]) physical_boundary = true;
-        if((owner[i]==-1)!=physical_boundary)
-        throw std::runtime_error("Invalid physical boundary ownership");
-        if(occupied[index]) throw std::runtime_error("Duplicate grid point");
-        occupied[index] = true;
-        vtk_index[i] = index;
-    }
-
-    auto sd = open_file(path/"subdomains");
-    expect(sd, "amount");
-    subdomains.resize(count(sd));
-    end_file(sd);
-    if(subdomains.empty()) throw std::runtime_error("No subdomains");
-
-    vector<bool> owned(n, false);
-    for(std::size_t i=0; i<subdomains.size(); i++)
-    {
-        auto f = open_file(path/std::to_string(i));
-        expect(f, "index");
-        if(count(f)!=static_cast<int>(i)) throw std::runtime_error("Invalid subdomain index");
-        auto & s = subdomains[i];
-        s.inner = read_indexes(f, "inner");
-        s.boundary = read_indexes(f, "boundary");
-        s.global_boundary = read_indexes(f, "global_boundary");
-        end_file(f);
-
-        for(const auto * indexes : {&s.inner, &s.boundary})
-        for(int j : *indexes)
-        {
-            if(j<0 || j>=n || owner[j]!=static_cast<int>(i) || owned[j])
-            throw std::runtime_error("Invalid owned vertex");
-            owned[j] = true;
-        }
-        for(int j : s.global_boundary)
-        if(j<0 || j>=n || owner[j]!=-1)
-        throw std::runtime_error("Invalid global boundary vertex");
-    }
-    for(int i=0; i<n; i++)
-    if(owner[i]!=-1 && !owned[i]) throw std::runtime_error("Missing owned vertex");
+    return result;
 }
 
 
@@ -232,44 +152,36 @@ field_reader::Field field_reader::readField(int step) const
     field.T = real(file);
     if(field.T<0 || (step>0 && field.T==0)) throw std::runtime_error("Invalid time step");
     expect(file, "amount");
+    const auto & subdomains = grid_geometry->get_subdomain_interactions();
     if(count(file)!=static_cast<int>(subdomains.size()))
     throw std::runtime_error("Subdomain count mismatch");
 
-    field.values.resize(owner.size());
-    vector<bool> assigned(owner.size(), false);
+    field.values.assign(amount, boundary_value);
 
-    auto read_values = [&](const string & name, const vector<int> & indexes)
+    auto read_values = [&](const string & name, const interaction & intr, bool input)
     {
         expect(file, name);
-        if(count(file)!=static_cast<int>(indexes.size()))
-        throw std::runtime_error("Invalid "+name+" vector size");
-        for(int j : indexes)
+        int n = input ? intr.get_input_size() : intr.get_output_size();
+        if(count(file)!=n) throw std::runtime_error("Invalid "+name+" vector size");
+        for(int j=0; j<n; j++)
         {
             double value = real(file);
-            std::size_t k = vtk_index[j];
-            if(assigned[k] && !close(field.values[k], value))
+            std::size_t k = vtk_index(input ? intr.get_input_coord(j) : intr.get_output_coord(j));
+            if(input && !close(value, boundary_value))
             throw std::runtime_error("Conflicting boundary values");
             field.values[k] = value;
-            assigned[k] = true;
         }
     };
 
-    for(std::size_t i=0; i<subdomains.size(); i++)
+    for(int i=0; i<subdomains.size(); i++)
     {
         expect(file, "subdomain");
-        if(count(file)!=static_cast<int>(i)) throw std::runtime_error("Subdomain order mismatch");
-        const auto & s = subdomains[i];
-        read_values("inner", s.inner);
-        read_values("local_boundary", s.boundary);
-        read_values("global_boundary", s.global_boundary);
+        if(count(file)!=i) throw std::runtime_error("Subdomain order mismatch");
+        const auto & s = *subdomains[i];
+        read_values("inner", s.get_ii(), false);
+        read_values("local_boundary", s.get_bb(), false);
+        read_values("global_boundary", s.get_global_gi(), true);
     }
     end_file(file);
-
-    for(std::size_t i=0; i<owner.size(); i++)
-    if(!assigned[vtk_index[i]])
-    {
-        if(owner[i]!=-1) throw std::runtime_error("Missing internal value");
-        field.values[vtk_index[i]] = boundary_value;
-    }
     return field;
 }

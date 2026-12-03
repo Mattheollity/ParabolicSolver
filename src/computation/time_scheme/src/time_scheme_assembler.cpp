@@ -6,18 +6,6 @@
 #include <stdexcept>
 #include <cmath>
 
-class my_mpi_error : public simple_error
-{
-    public:
-
-    my_mpi_error(string message) :
-    simple_error(message) {
-        int flag;
-        MPI_Initialized(&flag);
-        if(flag) MPI_Abort(MPI_COMM_WORLD, 1);
-    };
-};
-
 
 time_scheme_assembler::time_scheme_assembler(
     const grid_problem & gp_,
@@ -40,14 +28,14 @@ current_time(tsc.start_time)
 
 
 
-void time_scheme_assembler::setup_solver(const space_matrix_assembler & sma)
+void time_scheme_assembler::setup_solver(const space_matrix_assembler & sma, bool restore)
 {
     int amount = setup_amount(sma);
     
     setup_boundary_solver(sma);
     distribute_subdomain_systems(sma, amount);
 
-    restart_solver();
+    if(!restore) restart_solver();
 }
 
 int time_scheme_assembler::setup_amount(const space_matrix_assembler & sma)
@@ -118,9 +106,13 @@ void time_scheme_assembler::setup_boundary_values()
 
 void time_scheme_assembler::setup_T()
 {
-    if(current_time>=tsc.end_time) return;
+    if(current_time>=tsc.end_time)
+    {
+        T = 0.0;
+        return;
+    }
 
-    T = compute_global_time_step();
+    T = std::min(compute_global_time_step(), tsc.end_time-current_time);
     rebuild_time_step_systems();
 }
 
@@ -128,9 +120,25 @@ double time_scheme_assembler::compute_global_time_step() const
 {
     double node_T = std::numeric_limits<double>::infinity();
 
-    #pragma omp parallel for shared(subdomains_solvers)
+    std::exception_ptr error;
+    #pragma omp parallel for reduction(min:node_T) if(subdomains_solvers.size()>1)
     for(int i=0; i<subdomains_solvers.size(); i++)
-    consider_another_local_time_step(node_T, i);
+    {
+        try
+        {
+            double t = subdomains_solvers[i].compute_local_time_step(current_values[i]);
+            if(!std::isfinite(t) || t<=0.0) throw simple_error("Invalid local time step");
+            node_T = std::min(node_T, t);
+        }
+        catch(...)
+        {
+            #pragma omp critical
+            {
+                if(!error) error = std::current_exception();
+            }
+        }
+    }
+    if(error) std::rethrow_exception(error);
 
     double global_T = node_T;
 
@@ -147,23 +155,22 @@ double time_scheme_assembler::compute_global_time_step() const
     return global_T;
 }
 
-void time_scheme_assembler::consider_another_local_time_step(double & another, int subdomain_index) const
-{
-    int & i = subdomain_index;
-    double subdomain_T = subdomains_solvers[i].compute_local_time_step(current_values[i]);
-
-    if(!std::isfinite(subdomain_T) || subdomain_T<=0.0)
-    throw my_mpi_error("Unnormal subdomain T");
-
-    #pragma omp critical
-    another = std::min(another, subdomain_T);
-}
-
 void time_scheme_assembler::rebuild_time_step_systems()
 {
-    #pragma omp parallel for shared(subdomains_solvers)
-    for(time_step_subdomain & solver : subdomains_solvers)
-    solver.setup_time_step_solver(T);
+    std::exception_ptr error;
+    #pragma omp parallel for if(subdomains_solvers.size()>1)
+    for(int i=0; i<subdomains_solvers.size(); i++)
+    {
+        try {subdomains_solvers[i].setup_time_step_solver(T);}
+        catch(...)
+        {
+            #pragma omp critical
+            {
+                if(!error) error = std::current_exception();
+            }
+        }
+    }
+    if(error) std::rethrow_exception(error);
 
     vector<vector<triplet>> schur = collect_schur_complements();
 
@@ -175,6 +182,7 @@ void time_scheme_assembler::rebuild_time_step_systems()
 
 void time_scheme_assembler::time_step()
 {
+    if(current_time>=tsc.end_time) return;
     T_rebuild();
     compute_time_step();
 }

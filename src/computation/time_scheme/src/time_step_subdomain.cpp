@@ -62,11 +62,14 @@ void time_step_subdomain::build_schur_complement(vector<triplet> & trp) const
 
 
 vect time_step_subdomain::build_inner_rhs(
-    const subdomain_values & current
+    const subdomain_values & current,
+    const subdomain_values & next
 ) const
 {
     return current_time.ii*current.inner
-         + current_time.bi*current.local_boundary;
+         + current_time.bi*current.local_boundary
+         + current_time.gi_subd*current.global_boundary
+         - next_time.gi_subd*next.global_boundary;
 }
 
 
@@ -83,7 +86,7 @@ vect time_step_subdomain::build_schur_rhs(
 
     if(next_time.ii.rows()!=0 && next_time.bb.rows()!=0)
     {
-        vect inner_rhs = build_inner_rhs(current);
+        vect inner_rhs = build_inner_rhs(current, next);
         vect x = solver->solve(inner_rhs);
 
         rhs -= next_time.ib*x;
@@ -105,7 +108,7 @@ void time_step_subdomain::solve(
         return;
     }
 
-    vect rhs = build_inner_rhs(current)
+    vect rhs = build_inner_rhs(current, next)
              - next_time.bi*next.local_boundary;
 
     next.inner = solver->solve(rhs);

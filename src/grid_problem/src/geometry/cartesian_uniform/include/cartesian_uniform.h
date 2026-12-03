@@ -31,6 +31,7 @@ class cartesian_uniform : public geometry
 
     int find_subdomain(int i) const;
 
+    // All boxes are half-open. No node lists are materialized.
     int box_amount(const integer_bbox & box) const;
     int box_rank(const integer_bbox & box, int i) const;
     int box_index(const integer_bbox & box, int i) const;

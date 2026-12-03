@@ -1,5 +1,5 @@
 #include "parabolic_solver.h"
-#include "cartesian_uniform.h"
+#include "cartesian_uniform_io.h"
 
 #include <mpi.h>
 #include <omp.h>
@@ -13,7 +13,8 @@ namespace fs = std::filesystem;
 
 parabolic_solver::parabolic_solver(string case_dir_) :
     case_dir(fs::absolute(case_dir_).lexically_normal().string()),
-    cfg(load_case(case_dir))
+    cfg(load_case(case_dir)),
+    gio(std::make_unique<cartesian_uniform_io>())
 {
     int initialized = 0;
 
@@ -33,10 +34,6 @@ parabolic_solver::parabolic_solver(string case_dir_) :
 
     if(cfg.tsc.end_time<cfg.tsc.start_time)
     throw simple_error("Invalid time interval");
-
-    omp_set_num_threads(cfg.cc.OpenMP_procs);
-
-
 
     fs::path write_dir(cfg.wc.WRITE_DIR);
 
@@ -60,15 +57,17 @@ void parabolic_solver::setup_solver()
     MPI_Bcast(import_plan,3,MPI_INT,0,MPI_COMM_WORLD);
 
     setup_grid_problem(import_plan[0]);
+    omp_set_num_threads(cfg.cc.OpenMP_procs);
     setup_space_scheme(import_plan[1]);
-    setup_time_scheme();
+    setup_time_scheme(import_plan[2]>=0);
     restore_solution(import_plan[2]);
 }
 
 void parabolic_solver::construct_import_plan(int * import_plan)
 {
     import_plan[0] = cfg.gc.try_to_import && check_geometry();
-    import_plan[1] = import_plan[0] && cfg.ssc.try_to_import && check_space_matrixes();
+    bool geometry_ready = !gio->requires_storage() || import_plan[0];
+    import_plan[1] = geometry_ready && cfg.ssc.try_to_import && check_space_matrixes();
     import_plan[2] = find_last_time_step();
 
     if(import_plan[2]>=0)
@@ -76,73 +75,25 @@ void parabolic_solver::construct_import_plan(int * import_plan)
         if(!cfg.tsc.try_to_import)
         throw simple_error("Previous calculation exists");
 
-        if(!import_plan[0] || !import_plan[1])
+        if(!geometry_ready || !import_plan[1])
         throw simple_error("Cannot restore solution without saved approximation");
     }
 
-    if(cfg.gc.pass_creationg && !import_plan[0])
+    if(cfg.gc.pass_creationg && !geometry_ready)
     throw simple_error("Geometry creation is disabled");
 }
 
 bool parabolic_solver::check_geometry() const
 {
-    string path = case_dir+"/geometry";
-
-    if(!fs::exists(path)) return false;
-
-    if(!fs::is_directory(path))
-    throw simple_error("Invalid geometry directory");
-
-    if(!fs::is_regular_file(path+"/vertexes") ||
-       !fs::is_regular_file(path+"/permutation") ||
-       !fs::is_regular_file(path+"/subdomains"))
-    throw simple_error("Incomplete geometry");
-
-
-
-    auto file = load_file(path+"/subdomains");
-
-    int amount = load_int("amount", file);
-
-    if(amount<=0 || amount!=cfg.gc.subdomains.size())
-    throw simple_error("Invalid amount of saved subdomains");
-
-    for(int i=0; i<amount; i++)
-    if(!fs::is_regular_file(path+"/"+to_string(i)))
-    throw simple_error("Incomplete subdomain geometry");
-
-    return true;
+    return gio->can_import(case_dir+"/geometry");
 }
+
+
 
 bool parabolic_solver::check_space_matrixes() const
 {
-    string path = case_dir+"/space_matrix";
-
-    if(!fs::exists(path)) return false;
-
-    if(!fs::is_directory(path))
-    throw simple_error("Invalid spatial matrix directory");
-
-    if(!fs::is_regular_file(path+"/base_boundary_system"))
-    throw simple_error("Missing base boundary system");
-
-
-
-    vector<string> names =
-    {
-        "_ii",
-        "_ib",
-        "_bi",
-        "_bb",
-        "_gb"
-    };
-
-    for(int i=0; i<cfg.gc.subdomains.size(); i++)
-    for(const string & name : names)
-    if(!fs::is_regular_file(path+"/"+to_string(i)+name))
-    throw simple_error("Incomplete spatial approximation");
-
-    return true;
+    space_matrix_assembler_io smaio;
+    return smaio.can_import(case_dir+"/space_matrix", cfg.gc, cfg.ssc);
 }
 
 
@@ -187,23 +138,21 @@ int parabolic_solver::find_last_time_step() const
 
 void parabolic_solver::setup_grid_problem(bool import_geometry)
 {
-    grid_config gc = cfg.gc;
-    gc.try_to_import = import_geometry || rank!=0;
-    unique_ptr<geometry> g = std::make_unique<cartesian_uniform>(gc);
-
-    if(rank==0) {
-
-    geometry_io gio;
     string path = case_dir+"/geometry";
+    unique_ptr<geometry> g;
 
+    // Cartesian geometry is reconstructed from the grid configuration.
+    // Storage-based geometries use their own reader/writer.
     if(import_geometry)
-    gio.import_geometry(*g, path);
+    g = gio->import_geometry(cfg.gc, path);
     else
-    gio.export_geometry(*g, path);
-
+    {
+        g = gio->create_geometry(cfg.gc);
+        if(rank==0 && gio->requires_storage())
+        gio->export_geometry(*g, path);
     }
 
-    gp = std::make_unique<grid_problem>(std::move(g),std::move(cfg.ibc));
+    gp = std::make_unique<grid_problem>(std::move(g), std::move(cfg.ibc));
 }
 
 
@@ -219,18 +168,24 @@ void parabolic_solver::setup_space_scheme(bool import_matrixes)
     string path = case_dir+"/space_matrix";
 
     if(import_matrixes)
-    smaio.import_matrixes(*sma, path);
-
+    {
+        smaio.import_matrixes(*sma, path);
+        cout<<"Spatial matrices imported"<<endl;
+    }
     else
-    smaio.export_matrixes(*sma, path);
+    {
+        smaio.export_matrixes(*sma, cfg.gc, path);
+        cout<<"Spatial matrices built"<<endl;
+    }
 }
 
 
 
-void parabolic_solver::setup_time_scheme()
+void parabolic_solver::setup_time_scheme(bool restore)
 {
     tsa = std::make_unique<time_scheme_assembler>(*gp,cfg.tsc);
-    tsa->setup_solver(*sma);
+    tsa->setup_solver(*sma, restore);
+    sma.reset();
     tsio = std::make_unique<time_scheme_io>(cfg.wc);
 }
 
@@ -329,7 +284,6 @@ void parabolic_solver::solve()
 
     while(tsa->get_current_time()<cfg.tsc.end_time)
     {
-        double t1 = omp_get_wtime();
         time_step();
 
         if(rank!=0) continue;
@@ -345,7 +299,6 @@ void parabolic_solver::solve()
 
             cout<<"Time step: "<<step
                 <<", time: "<<time<<endl;
-            cout<<"Computation time: "<<omp_get_wtime()-t1<<endl;
         }
     }
 }

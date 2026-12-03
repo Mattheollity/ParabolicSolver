@@ -124,7 +124,7 @@ void sendVector(
     MPI_Send(&n, 1, MPI_INT, dest, tag, comm);
 
     MPI_Send(
-        target.data(), n, MPI_DOUBLE,
+        const_cast<double *>(target.data()), n, MPI_DOUBLE,
         dest, tag+1, comm
     );
 }

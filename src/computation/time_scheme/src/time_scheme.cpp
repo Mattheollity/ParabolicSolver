@@ -30,6 +30,7 @@ void weighted_time_scheme::build_next_time_step_system(
     tss.bi = a*ss.bi;
     tss.bb = iB + a*ss.bb;
     tss.gb_subd = a*ss.gb_subd;
+    tss.gi_subd = a*ss.gi_subd;
 }
 
 
@@ -53,6 +54,7 @@ void weighted_time_scheme::build_current_time_step_system(
     tss.bi = a*ss.bi;
     tss.bb = iB + a*ss.bb;
     tss.gb_subd = a*ss.gb_subd;
+    tss.gi_subd = a*ss.gi_subd;
 }
 
 void weighted_time_scheme::build_boundary_time_step_systems(

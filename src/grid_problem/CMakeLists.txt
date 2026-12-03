@@ -14,3 +14,8 @@ target_link_libraries(grid_problem PUBLIC
     geometry
     solutions
 )
+option(GRID_PROBLEM_BUILD_TESTS "Build grid_problem tests" OFF)
+if(GRID_PROBLEM_BUILD_TESTS)
+    add_executable(grid_problem_tests tests/test_grid_problem.cpp)
+    target_link_libraries(grid_problem_tests PRIVATE grid_problem)
+endif()

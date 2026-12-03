@@ -124,7 +124,7 @@ void import_spmat(string FILENAME, spmat & m)
     if(!(file>>rows>>cols>>amount))
     throw simple_error("Invalid matrix header");
 
-    if(rows<0 || cols<0 || amount<0)
+    if(rows<0 || cols<0 || amount<0 || amount>std::numeric_limits<int>::max())
     throw simple_error("Invalid matrix size");
 
     vector<triplet> trp;
@@ -138,11 +138,14 @@ void import_spmat(string FILENAME, spmat & m)
         if(!(file>>row>>col>>value))
         throw simple_error("Invalid matrix element");
 
-        if(row<0 || row>=rows || col<0 || col>=cols)
+        if(row<0 || row>=rows || col<0 || col>=cols || !std::isfinite(value))
         throw simple_error("Invalid matrix index");
 
         trp.emplace_back(row, col, value);
     }
+
+    file>>std::ws;
+    if(!file.eof()) throw simple_error("Unexpected matrix data");
 
     m.resize(rows, cols);
 
@@ -167,4 +170,7 @@ void export_spmat(string FILENAME, const spmat & m)
     for(int j=0; j<m.outerSize(); j++)
     for(spmat::InnerIterator it(m, j); it; ++it)
     file<<it.row()<<" "<<it.col()<<" "<<it.value()<<"\n";
+
+    file.close();
+    if(!file) throw simple_error("Cannot write "+FILENAME);
 }

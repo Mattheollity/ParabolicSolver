@@ -6,7 +6,11 @@ set(CMAKE_CXX_STANDARD 17)
 
 find_package(OpenMP REQUIRED)
 
-add_subdirectory(libs/eigen)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/libs/eigen/CMakeLists.txt")
+    add_subdirectory(libs/eigen)
+else()
+    find_package(Eigen3 REQUIRED NO_MODULE)
+endif()
 
 add_library(common INTERFACE)
 

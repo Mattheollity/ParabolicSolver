@@ -6,7 +6,15 @@
 
 int main(int argc, char ** argv)
 {
-    MPI_Init(&argc, &argv);
+    int provided = MPI_THREAD_SINGLE;
+    MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
+
+    if(provided<MPI_THREAD_FUNNELED)
+    {
+        std::cerr<<"MPI_THREAD_FUNNELED is not available"<<std::endl;
+        MPI_Abort(MPI_COMM_WORLD, 1);
+        return 1;
+    }
 
     int rank;
 
@@ -22,12 +30,19 @@ int main(int argc, char ** argv)
         return 1;
     }
 
+    try
     {
         parabolic_solver solver(argv[1]);
 
         solver.setup_solver();
 
         solver.solve();
+    }
+    catch(const std::exception & e)
+    {
+        std::cerr<<"Rank "<<rank<<": "<<e.what()<<std::endl;
+        MPI_Abort(MPI_COMM_WORLD, 1);
+        return 1;
     }
 
     MPI_Finalize();

@@ -75,7 +75,7 @@ void time_scheme_io::export_solution(
 
     std::filesystem::create_directories(path);
 
-    std::ofstream file(path+"/solution");
+    std::ofstream file(path+"/solution.tmp");
 
     if(!file)
     throw std::runtime_error("Cannot export solution");
@@ -111,10 +111,12 @@ void time_scheme_io::export_solution(
         );
     }
 
-    file.flush();
+    file.close();
 
     if(!file)
     throw std::runtime_error("Cannot write solution");
+
+    std::filesystem::rename(path+"/solution.tmp", path+"/solution");
 }
 
 
@@ -154,7 +156,8 @@ void time_scheme_io::import_solution(
 
             int amount = read_value<int>("amount", file);
 
-            if(amount<0 || amount!=tsa.current_values.size())
+            const auto & interactions = tsa.gp.get_subdomain_interactions();
+            if(amount<0 || amount!=interactions.size())
             throw std::runtime_error("Invalid subdomains amount");
 
             vector<subdomain_values> values(amount);
@@ -168,26 +171,27 @@ void time_scheme_io::import_solution(
 
                 subdomain_values & v = values[i];
 
-                const subdomain_values & old =
-                    tsa.current_values[i];
+                const auto & si = *interactions[i];
 
                 v.inner = read_values(
-                    "inner", old.inner.size(), file
+                    "inner", si.get_ii().get_output_size(), file
                 );
 
                 v.local_boundary = read_values(
                     "local_boundary",
-                    old.local_boundary.size(),
+                    si.get_bb().get_output_size(),
                     file
                 );
 
                 v.global_boundary = read_values(
                     "global_boundary",
-                    old.global_boundary.size(),
+                    si.get_global_gi().get_input_size(),
                     file
                 );
             }
 
+            file>>std::ws;
+            if(!file.eof()) throw simple_error("Unexpected solution data");
             tsa.current_values.swap(values);
         }
         catch(const std::exception & e)
@@ -244,17 +248,10 @@ void time_scheme_io::import_solution(
 
     if(remaining_time>0.0)
     {
-        double new_T = tsa.compute_global_time_step();
-
-        new_T = std::min(new_T, remaining_time);
-
-        if(new_T!=tsa.T)
-        tsa.rebuild_time_step_systems(new_T);
+        tsa.T = std::min(tsa.compute_global_time_step(), remaining_time);
+        tsa.rebuild_time_step_systems();
     }
-    else if(saved_T>0.0 && saved_T!=tsa.T)
-    tsa.rebuild_time_step_systems(saved_T);
-    else if(saved_T==0.0)
-    tsa.T = 0.0;
+    else tsa.T = saved_T;
 }
 
 

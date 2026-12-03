@@ -12,12 +12,13 @@ struct subdomain_system
     spmat bi;
     spmat bb;
     spmat gb_subd;
+    spmat gi_subd;
 };
 
 struct space_scheme_config
 {
     unique_ptr<space_scheme> scheme;
-    bool try_to_import;
+    bool try_to_import = false;
 };
 
 #endif

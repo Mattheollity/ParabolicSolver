@@ -11,6 +11,9 @@ class space_matrix_assembler_io
 {
     public:
 
+    bool can_import(string path, const grid_config & gc,
+                    const space_scheme_config & ssc) const;
+
     void import_matrixes(
         space_matrix_assembler & sma,
         string path
@@ -18,6 +21,7 @@ class space_matrix_assembler_io
 
     void export_matrixes(
         const space_matrix_assembler & sma,
+        const grid_config & gc,
         string path
     ) const;
 };

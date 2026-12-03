@@ -20,7 +20,8 @@ namespace
         GLOBAL_BOUNDARY = 18,
         SCHUR_RHS = 20,
         LOCAL_BOUNDARY = 22,
-        INNER = 24
+        INNER = 24,
+        MATRIX_GI = 26
     };
 }
 
@@ -59,6 +60,7 @@ void time_scheme_assembler::distribute_subdomain_systems_main_part(const space_m
         sendMatrix(ss.bi, dest, MATRIX_BI, MPI_COMM_WORLD);
         sendMatrix(ss.bb, dest, MATRIX_BB, MPI_COMM_WORLD);
         sendMatrix(ss.gb_subd, dest, MATRIX_GB, MPI_COMM_WORLD);
+        sendMatrix(ss.gi_subd, dest, MATRIX_GI, MPI_COMM_WORLD);
     }
 }
 
@@ -71,6 +73,7 @@ void time_scheme_assembler::distribute_subdomain_systems_sub_part(const space_ma
     recvMatrix(ss.bi, 0, MATRIX_BI, MPI_COMM_WORLD);
     recvMatrix(ss.bb, 0, MATRIX_BB, MPI_COMM_WORLD);
     recvMatrix(ss.gb_subd, 0, MATRIX_GB, MPI_COMM_WORLD);
+    recvMatrix(ss.gi_subd, 0, MATRIX_GI, MPI_COMM_WORLD);
 
     subdomains_solvers.emplace_back(*tsc.scheme,std::move(ss));
 }
@@ -101,7 +104,7 @@ void time_scheme_assembler::distribute_initial_values_main_part()
 void time_scheme_assembler::distribute_initial_values_sub_part()
 {
     if(subdomains_solvers.empty()) return;
-    if(subdomains_solvers.size()!=1) simple_error("undefined behv at distribute initial values part");
+    if(subdomains_solvers.size()!=1) throw simple_error("undefined behv at distribute initial values part");
     current_values.resize(subdomains_solvers.size());
 
     subdomain_values & v = current_values[0];

@@ -3,17 +3,14 @@
 #include <array>
 #include <filesystem>
 #include <vector>
+#include "geometry.h"
 
 class field_reader
 {
-    struct subdomain
-    {
-        std::vector<int> inner, boundary, global_boundary;
-    };
-
-    std::vector<subdomain> subdomains;
-    std::vector<int> owner;
-    std::vector<std::size_t> vtk_index;
+    unique_ptr<geometry> grid_geometry;
+    int dim = 0;
+    std::size_t amount = 0;
+    std::size_t vtk_index(const point & p) const;
     std::filesystem::path directory;
     double boundary_value;
 

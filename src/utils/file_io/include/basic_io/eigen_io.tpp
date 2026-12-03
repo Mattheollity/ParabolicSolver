@@ -11,7 +11,7 @@ void import_spmat(string FILENAME, ARRAY_TRIPLETS & trp)
 
     long long amount;
 
-    if(!(file>>amount) || amount<0)
+    if(!(file>>amount) || amount<0 || amount>std::numeric_limits<int>::max())
     throw simple_error("Invalid triplet amount");
 
     trp.clear();
@@ -21,11 +21,13 @@ void import_spmat(string FILENAME, ARRAY_TRIPLETS & trp)
         int row, col;
         double value;
 
-        if(!(file>>row>>col>>value))
+        if(!(file>>row>>col>>value) || !std::isfinite(value))
         throw simple_error("Invalid triplet");
 
         trp.emplace_back(row, col, value);
     }
+    file>>std::ws;
+    if(!file.eof()) throw simple_error("Unexpected triplet data");
 }
 
 
@@ -46,4 +48,7 @@ void export_spmat(string FILENAME, const ARRAY_TRIPLETS & trp)
 
     for(const triplet & t : trp)
     file<<t.row()<<" "<<t.col()<<" "<<t.value()<<"\n";
+
+    file.close();
+    if(!file) throw simple_error("Cannot write "+FILENAME);
 }

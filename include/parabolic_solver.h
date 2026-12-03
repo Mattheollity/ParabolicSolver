@@ -22,6 +22,7 @@ class parabolic_solver
     int rank = 0;
     int process_count = 1;
 
+    unique_ptr<geometry_io> gio;
     unique_ptr<grid_problem> gp;
     unique_ptr<space_matrix_assembler> sma;
     unique_ptr<time_scheme_assembler> tsa;
@@ -43,7 +44,7 @@ class parabolic_solver
 
     void setup_grid_problem(bool import_geometry);
     void setup_space_scheme(bool import_matrixes);
-    void setup_time_scheme();
+    void setup_time_scheme(bool restore);
 
     void restore_solution(int last_time_step);
 

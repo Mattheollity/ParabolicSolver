@@ -16,7 +16,8 @@ class time_step_subdomain
     unique_ptr<SparseLU> solver;
 
     vect build_inner_rhs(
-        const subdomain_values & current
+        const subdomain_values & current,
+        const subdomain_values & next
     ) const;
 
 

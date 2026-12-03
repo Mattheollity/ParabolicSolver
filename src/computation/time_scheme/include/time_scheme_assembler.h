@@ -38,7 +38,7 @@ class time_scheme_assembler
 
 
     public:
-    void setup_solver(const space_matrix_assembler & sma);
+    void setup_solver(const space_matrix_assembler & sma, bool restore = false);
     private:
     int setup_amount(const space_matrix_assembler & sma);
     void setup_boundary_solver(const space_matrix_assembler & sma);
@@ -64,7 +64,6 @@ class time_scheme_assembler
 
     void setup_T();
     double compute_global_time_step() const;
-    void consider_another_local_time_step(double & another, int subdomain_index) const;
 
 
 
@@ -73,11 +72,6 @@ class time_scheme_assembler
     private:
     void T_rebuild();
     void rebuild_time_step_systems();
-    inline void rebuild_time_step_systems(double newT)
-    {
-        this->T=newT;
-        rebuild_time_step_systems();
-    }
 
     vector<vector<triplet>> collect_schur_complements() const;
 

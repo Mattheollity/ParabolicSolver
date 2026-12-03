@@ -17,13 +17,11 @@ boundary_conditions(std::move(bc))
 
     if(!boundary_conditions.dirichlet_condition)
     throw std::invalid_argument("Boundary condition is not defined");
-
-    coordinates = grid_geometry->get_subdomain_coordinates();
 }
 
 
 
-const vector<subdomain_interaction> & grid_problem::get_subdomain_interactions() const
+const vector<unique_ptr<subdomain_interaction>> & grid_problem::get_subdomain_interactions() const
 {
     return grid_geometry->get_subdomain_interactions();
 }
@@ -37,16 +35,9 @@ const interaction & grid_problem::get_base_boundary_interaction() const
 
 
 
-const vector<int> & grid_problem::get_permutation() const
-{
-    return grid_geometry->get_permutation();
-}
-
-
-
 vector<subdomain_values> grid_problem::get_subdomain_values(double t) const
 {
-    if(t == 0.0)
+    if(t==0.0)
     return get_initial_values();
 
     return get_boundary_values(t);
@@ -58,21 +49,23 @@ vector<subdomain_values> grid_problem::get_initial_values() const
 {
     vector<subdomain_values> values = get_boundary_values(0.0);
 
+    const auto & interactions = get_subdomain_interactions();
     const initial_condition & y0 = *boundary_conditions.y0;
 
-    for(int i=0; i<coordinates.size(); i++)
+    for(int i=0; i<interactions.size(); i++)
     {
-        const subdomain_coordinates & c = coordinates[i];
+        const interaction & ii = interactions[i]->get_ii();
+        const interaction & bb = interactions[i]->get_bb();
         subdomain_values & v = values[i];
 
-        v.inner.resize(c.inner.size());
-        v.local_boundary.resize(c.boundary.size());
+        v.inner.resize(ii.get_output_size());
+        v.local_boundary.resize(bb.get_output_size());
 
-        for(int j=0; j<c.inner.size(); j++)
-        v.inner[j] = y0(*c.inner[j]);
+        for(int j=0; j<v.inner.size(); j++)
+        v.inner[j] = y0(ii.get_output_coord(j));
 
-        for(int j=0; j<c.boundary.size(); j++)
-        v.local_boundary[j] = y0(*c.boundary[j]);
+        for(int j=0; j<v.local_boundary.size(); j++)
+        v.local_boundary[j] = y0(bb.get_output_coord(j));
     }
 
     return values;
@@ -82,19 +75,20 @@ vector<subdomain_values> grid_problem::get_initial_values() const
 
 vector<subdomain_values> grid_problem::get_boundary_values(double t) const
 {
-    vector<subdomain_values> values(coordinates.size());
+    const auto & interactions = get_subdomain_interactions();
+    vector<subdomain_values> values(interactions.size());
 
     const dirichlet & bc = *boundary_conditions.dirichlet_condition;
 
-    for(int i=0; i<coordinates.size(); i++)
+    for(int i=0; i<interactions.size(); i++)
     {
-        const subdomain_coordinates & c = coordinates[i];
-        subdomain_values & v = values[i];
+        const interaction & gi = interactions[i]->get_global_gi();
+        vect & v = values[i].global_boundary;
 
-        v.global_boundary.resize(c.global_boundary.size());
+        v.resize(gi.get_input_size());
 
-        for(int j=0; j<c.global_boundary.size(); j++)
-        v.global_boundary[j] = bc(*c.global_boundary[j], t);
+        for(int j=0; j<v.size(); j++)
+        v[j] = bc(gi.get_input_coord(j), t);
     }
 
     return values;
