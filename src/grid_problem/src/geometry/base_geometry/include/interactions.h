@@ -3,32 +3,44 @@
 
 #include "common.h"
 
-struct vertex_interaction
+class vertex_interaction
 {
-    int output_index;
-    point output_coord;
+    public:
 
-    vector<point> interacting_coords;
+    virtual point get_output_coord() const = 0;
+    virtual vector<point> get_interacting_coords() const = 0;
+    virtual const vector<int> & get_input_indexes() const = 0;
+    virtual const vector<int> & get_input_coord_indexes() const = 0;
 
-    vector<int> input_indexes;
-    vector<int> input_coord_indexes;
+    virtual ~vertex_interaction() = default;
 };
 
-struct interaction
+class interaction
 {
-    int input_size;
-    int output_size;
+    public:
 
-    vector<vertex_interaction> vertexes_io;
+    virtual int get_input_size() const = 0;
+    virtual int get_output_size() const = 0;
+
+    virtual point get_input_coord(int i) const = 0;
+    virtual point get_output_coord(int i) const = 0;
+    virtual unique_ptr<vertex_interaction> get_vertex_interaction(int i) const = 0;
+
+    virtual ~interaction() = default;
 };
 
-struct subdomain_interaction
+class subdomain_interaction
 {
-    interaction ii;
-    interaction ib;
-    interaction bi;
-    interaction bb;
-    interaction global_gb;
+    public:
+
+    virtual const interaction & get_ii() const = 0;
+    virtual const interaction & get_ib() const = 0;
+    virtual const interaction & get_bi() const = 0;
+    virtual const interaction & get_bb() const = 0;
+    virtual const interaction & get_global_gi() const = 0;
+    virtual const interaction & get_global_gb() const = 0;
+
+    virtual ~subdomain_interaction() = default;
 };
 
 #endif

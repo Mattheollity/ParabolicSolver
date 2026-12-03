@@ -3,21 +3,17 @@
 
 #include "common.h"
 
-struct vertex
+class vertex
 {
+    public:
+
     int index = -1;
-    int subdomain = -1;
 
-    point real_coord;
+    virtual int get_subdomain() const = 0;
+    virtual point get_coordinates() const = 0;
+    virtual vector<int> get_neighbors() const = 0;
 
-    vector<int> neighbors_indexes;
-
-    vertex() = default;
-    vertex(int index_, point p);
-    vertex(string s) {string_import(s);}
-
-    string string_export() const;
-    vertex & string_import(string);
+    virtual ~vertex() = default;
 };
 
 #endif

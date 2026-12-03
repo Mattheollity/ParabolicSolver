@@ -1,41 +1,84 @@
 #include "cartesian_uniform.h"
-
 #include <algorithm>
-#include <stdexcept>
+#include <cstdint>
 
 void cartesian_uniform::setup_subdomains()
 {
-    for(int i=0; i<gc.subdomains.size(); i++)
-    create_subdomain(i, gc.subdomains[i]);
+    if(gc.subdomains.size()>static_cast<std::size_t>(amount))
+    throw simple_error("Too many subdomains");
 
-    assert_all_vertexes_has_subdomain();
-    find_inner_and_boundary_at_subdomains();
+    subdomains.resize(gc.subdomains.size());
+    vector<std::exception_ptr> errors(subdomains.size());
+
+    #pragma omp parallel for schedule(static) if(subdomains.size()>1)
+    for(int i=0; i<subdomains.size(); i++)
+    {
+        try
+        {
+            subdomains[i] = setup_subdomain_N_bbox(gc.subdomains[i]);
+
+            if(box_amount(subdomains[i])==0)
+            throw simple_error("Empty subdomain");
+        }
+        catch(...)
+        {
+            errors[i] = std::current_exception();
+        }
+    }
+
+    for(const auto & error : errors)
+    if(error) std::rethrow_exception(error);
+
+    int overlap = 0;
+    std::int64_t covered = 0;
+
+    #pragma omp parallel for reduction(|:overlap) reduction(+:covered) schedule(static) if(subdomains.size()>1)
+    for(int i=0; i<subdomains.size(); i++)
+    {
+        covered += box_amount(subdomains[i]);
+
+        for(int j=0; j<i; j++)
+        {
+            const auto & a = subdomains[i];
+            const auto & b = subdomains[j];
+            bool common = true;
+
+            for(int d=0; d<gc.dim; d++)
+            if(a.first[d]>=b.second[d] || b.first[d]>=a.second[d])
+            {
+                common = false;
+                break;
+            }
+
+            if(common) overlap = 1;
+        }
+    }
+
+    int expected = 1;
+    for(int n : gc.N) expected *= n-2;
+
+    if(overlap) throw simple_error("Subdomains have common vertices");
+    if(covered!=expected) throw simple_error("Internal vertex has no subdomain");
 }
 
-void cartesian_uniform::create_subdomain(int i, const pair<point, point> & bbox_)
-{
-    subdomain & s = subdomains[i];
-    s.index = i;
 
-    mark_subdomains_vertexes(s, setup_subdomain_N_bbox(bbox_));
-}
 
-pair<voxel_point, voxel_point> cartesian_uniform::setup_subdomain_N_bbox
-(const pair<point, point> & bbox_) const
+cartesian_uniform::integer_bbox cartesian_uniform::setup_subdomain_N_bbox(
+    const pair<point, point> & bbox_
+) const
 {
     const point & a = bbox_.first;
     const point & b = bbox_.second;
 
     if(a.size()!=gc.dim || b.size()!=gc.dim)
-    throw std::runtime_error("Invalid subdomain dimensions");
+    throw simple_error("Invalid subdomain dimensions");
 
-    voxel_point va(gc.dim);
-    voxel_point vb(gc.dim);
+    voxel_point va(gc.dim), vb(gc.dim);
 
     for(int d=0; d<gc.dim; d++)
     {
         if(!std::isfinite(a[d]) || !std::isfinite(b[d]) || a[d]>b[d])
-        throw std::runtime_error("Invalid subdomain bounds");
+        throw simple_error("Invalid subdomain bounds");
 
         double A = std::clamp(a[d], gc.bbox.first[d], gc.bbox.second[d]);
         double B = std::clamp(b[d], gc.bbox.first[d], gc.bbox.second[d]);
@@ -45,64 +88,4 @@ pair<voxel_point, voxel_point> cartesian_uniform::setup_subdomain_N_bbox
     }
 
     return {va, vb};
-}
-
-void cartesian_uniform::mark_subdomains_vertexes
-(
-    subdomain & s,
-    const pair<voxel_point, voxel_point> & N_bbox
-)
-{
-    for(dim_iterator di(N_bbox); !di.is_overfull(); ++di)
-    {
-        vertex & v = vertexes[global_index(di.voxel_coord)];
-
-        if(v.subdomain!=-1)
-        throw std::runtime_error("Subdomains have common vertices");
-
-        v.subdomain = s.index;
-    }
-}
-
-void cartesian_uniform::find_inner_and_boundary_at_subdomains()
-{
-    for(int i : inner)
-    {
-        const vertex & v = vertexes[i];
-        subdomain & s = subdomains[v.subdomain];
-
-        if(amount_neighbors_at_subdomain(v)==v.neighbors_indexes.size())
-        s.inner.push_back(i);
-        else s.boundary.push_back(i);
-    }
-
-    for(int i : boundary)
-    {
-        set<int> adjacent_subdomains;
-
-        for(int ni : vertexes[i].neighbors_indexes)
-        if(vertexes[ni].subdomain!=-1)
-        adjacent_subdomains.insert(vertexes[ni].subdomain);
-
-        for(int s : adjacent_subdomains)
-        subdomains[s].global_boundary.push_back(i);
-    }
-}
-
-int cartesian_uniform::amount_neighbors_at_subdomain(const vertex & v) const
-{
-    int amount = 0;
-
-    for(int ni : v.neighbors_indexes)
-    if(vertexes[ni].subdomain==v.subdomain)
-    amount++;
-
-    return amount;
-}
-
-void cartesian_uniform::assert_all_vertexes_has_subdomain() const
-{
-    for(int i : inner)
-    if(vertexes[i].subdomain==-1)
-    throw std::runtime_error("Internal vertex has no subdomain");
 }
